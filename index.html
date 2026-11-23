@@ -959,7 +959,7 @@ html.verre ::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb,va
 <script src="lib/qrcode.js"></script>
 <script>
 "use strict";
-const VERSION = '4.5.0';
+const VERSION = '4.5.1';
 /* ================================================================
    Utilitaires
 ================================================================ */
@@ -2768,7 +2768,9 @@ function vToday(){
   const week = allCommits().filter(c => Date.now() - new Date(c.date) < 7*864e5).length;
   const s = serie(), first = !C.lastSync && busy.sync;
   const lundi = new Date().getDay() === 1 && (!w || Date.now() - w.at > 5*864e5);
-  const actions = t?.data?.actions || [];
+  const toutes = t?.data?.actions || [];
+  const actions = toutes.map((a, i) => ({a, i})).filter(x => !x.a.tache);   // une action ajoutée en tâche quitte la liste
+  const enTaches = toutes.length - actions.length;
   return `
   <div class="hello"><h2>${esc(salut())}</h2><p>${esc(dateFR(Date.now()).replace(/^./, c => c.toUpperCase()))}</p></div>
   <section class="kpis">
@@ -2782,9 +2784,10 @@ function vToday(){
       <section class="card hero">
         <div class="hd" style="position:relative;z-index:1"><h2>${ic('spark')} Que faire maintenant ?</h2>${t ? `<span class="xs" style="opacity:.8">${esc(ago(t.at))}</span>` : ''}</div>
         ${t?.data?.resume ? `<p style="position:relative;z-index:1;margin:0 0 4px">${esc(t.data.resume)}</p>` : `<p style="position:relative;z-index:1;margin:0">3 actions utiles, prêtes pour Claude.</p>`}
-        ${actions.map((a, i) => `<div class="act"><span class="n">${i+1}</span><div style="flex:1">
+        ${actions.map(({a, i}, n) => `<div class="act"><span class="n">${n+1}</span><div style="flex:1">
           <h4>${esc(a.titre)}</h4><div class="meta"><b>${esc(a.app)}</b>${a.duree_min ? ` · ${ic('clock','s')} ${esc(a.duree_min)} min` : ''}</div>${a.pourquoi ? `<div class="meta clamp2">${esc(a.pourquoi)}</div>` : ''}
           <div class="btns"><button class="btn sm" data-action="showAdvicePrompt" data-i="${i}">${ic('copy','s')} Consigne</button><button class="btn sm" data-action="adviceIssue" data-i="${i}">${ic('plus','s')} Tâche</button></div></div></div>`).join('')}
+        ${enTaches ? `<p class="sm ligne" style="position:relative;z-index:1;margin:6px 0 0;opacity:.85">${ic('check','s')} ${enTaches > 1 ? enTaches + ' actions ajoutées' : '1 action ajoutée'} aux tâches${actions.length ? '' : ' : touche Refaire pour de nouvelles idées'}</p>` : ''}
         <div class="btns" style="position:relative;z-index:1"><button class="btn ${t ? 'sm' : 'primary'}" data-action="advise" ${busy.advise ? 'disabled' : ''}>${busy.advise ? spin('Analyse…') : (t ? ic('redo','s') + ' Refaire' : ic('spark','s') + ' Analyser')}</button></div>
       </section>
       <section class="card">
@@ -3810,10 +3813,14 @@ JSON strict : {"resume":"2 phrases","actions":[{"app":"nom","repo":"pseudo/depot
   },
   showAdvicePrompt(el){ const a = get('today', null)?.data?.actions?.[+el.dataset.i]; if(a) textModal('Consigne pour Claude', a.prompt_code || '(vide)', `<p class="muted sm">${esc(a.app)} · ${esc(a.titre)}</p>`); },
   async adviceIssue(el){
-    const a = get('today', null)?.data?.actions?.[+el.dataset.i]; if(!a) return;
-    const repo = tracked().find(t => t.repo === a.repo)?.repo || tracked().find(t => t.name === a.app)?.repo;
+    const i = +el.dataset.i, t = get('today', null), a = t?.data?.actions?.[i]; if(!a || a.tache) return;
+    const repo = tracked().find(x => x.repo === a.repo)?.repo || tracked().find(x => x.name === a.app)?.repo;
     if(!repo) throw new Error('App introuvable : ' + a.app);
-    await createIssue(repo, a.titre, `${a.pourquoi||''}\n\n### Consigne pour Claude\n${a.prompt_code||''}`); render();
+    // l'action quitte « Que faire maintenant » tout de suite (et sur les autres appareils) ; on la remet si GitHub refuse
+    const marquer = v => { const cur = get('today', null); if(!cur?.data?.actions?.[i]) return; put('today', Object.assign({}, cur, {data:Object.assign({}, cur.data, {actions:cur.data.actions.map((x, j) => j === i ? Object.assign({}, x, {tache:v}) : x)})})); render(); };
+    marquer(true);
+    try{ await createIssue(repo, a.titre, `${a.pourquoi||''}\n\n### Consigne pour Claude\n${a.prompt_code||''}`); }
+    catch(e){ marquer(false); throw e; }
   },
   async weekly(){
     busy.weekly = true; render();
