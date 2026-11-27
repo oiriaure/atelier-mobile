@@ -959,7 +959,7 @@ html.verre ::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb,va
 <script src="lib/qrcode.js"></script>
 <script>
 "use strict";
-const VERSION = '4.6.0';
+const VERSION = '4.7.0';
 /* ================================================================
    Utilitaires
 ================================================================ */
@@ -1353,8 +1353,8 @@ async function notifRafraichir(force=false){
   if(!L.ghToken || !navigator.onLine) return;
   try{
     await notifConfig(force || !C.notifCfg);
-    const [et, ab] = await Promise.all([nLire('etat.json').catch(() => null), nLire('abonnements').catch(() => null)]);
-    C.notifEtat = et?.json || null;
+    const [et, ab, ve] = await Promise.all([nLire('etat.json').catch(() => null), nLire('abonnements').catch(() => null), nLire('veille.json').catch(() => null)]);
+    C.notifEtat = et?.json || null; C.notifVeille = ve?.json || null;
     C.notifSubs = (ab?.liste || []).filter(f => f.name.endsWith('.json')).map(f => f.name.replace(/\.json$/, '') === L.device ? (L.nomAppareil || PLATEFORME) + ' (cet appareil)' : f.name.replace(/\.json$/, '').slice(0, 10));
     saveC();
     if(REGM === REGF.regNotifs && !$('#modal').hidden && !enSaisie()) regModal(REGF.regNotifs);
@@ -1363,6 +1363,7 @@ async function notifRafraichir(force=false){
 document.addEventListener('change', e => {
   const k = e.target?.dataset?.ncat; if(!k) return;
   const reg = Object.assign({}, REG()); reg.notifs = Object.assign({}, notifPrefs(), {[k]:e.target.checked}); put('reglages', reg);
+  if(L.ghToken && C.notifCfg) nEcrire('prefs.json', reg.notifs, 'Catégories de notifications').catch(() => {});   // la surveillance GitHub les lit
 });
 async function syncApp(a){
   const repo = a.repo; let issuesErr = null;
@@ -3051,7 +3052,7 @@ const REGF = {
   regPremium: () => { const d = premiumMois(); return `<h2>Chef premium (Claude)</h2><p class="muted sm" style="margin:-4px 0 10px">Le chef n’appelle Claude que pour un gros projet ou un prompt complexe, et le dit. Tout le reste reste sur Gemini, gratuit.</p>${champ('Clé Claude', `<input type="password" data-local="claudeKey" value="${esc(L.claudeKey || '')}" placeholder="Clé de la console Anthropic" autocomplete="off">`, 'Partagée chiffrée avec tes appareils. Jamais envoyée à Gemini.')}${champ('Budget du mois (€)', `<input data-reg="budgetPremium" inputmode="decimal" value="${esc(String(budgetPremium()))}">`, `Dépensé ce mois-ci : ${eur2(d.eur)} (${plural(d.n || 0, 'appel')}). Au-delà, le chef repasse sur Gemini.`)}<div class="btns"><button class="btn block" data-action="testClaude">${ic('bolt','s')} Tester</button></div>${(d.hist || []).length ? `<h3 class="sec">Derniers appels</h3><div class="grp in">${d.hist.slice(0, 8).map(h => `<div class="rg"><span class="rgt">${esc(h.quoi)}<small>${esc(ago(h.t))}</small></span><span class="muted">${eur2(h.eur)}</span></div>`).join('')}</div>` : ''}`; },
   regLecons: () => { const l = lecons(); return `<h2>Ce que le chef a appris</h2><p class="muted sm" style="margin:-4px 0 10px">Règles tirées de tes retours après un prompt terminé. Le chef les relit à chaque travail. Retire celles qui ne te conviennent pas.</p>${l.length ? `<div class="grp in">${l.map(x => `<div class="rg"><span class="rgt">${esc(x.texte)}<small>${esc(ago(x.t))}</small></span><button class="ibtn" data-action="lecDel" data-id="${esc(x.id)}" aria-label="Oublier">${ic('trash','s')}</button></div>`).join('')}</div>` : '<p class="muted">Rien pour l’instant. Quand tu marques un prompt « fait », dis en une phrase ce qui a marché ou non.</p>'}`; },
   regNotifs: () => {
-    const cfg = C.notifCfg, et = C.notifEtat, ea = notifEtatAppareil(), prefs = notifPrefs(), subs = C.notifSubs || [];
+    const cfg = C.notifCfg, et = C.notifEtat, ve = C.notifVeille, ea = notifEtatAppareil(), prefs = notifPrefs(), subs = C.notifSubs || [];
     const ici = PC ? 'Sur ce PC, Atelier affiche des notifications Windows tant qu’il est ouvert (même réduit).'
       : !pushPossible() ? 'Ce navigateur ne sait pas recevoir de notifications.'
       : IOS && !STANDALONE() ? 'Sur iPhone, les notifications ne marchent que dans Atelier installé : Partager › Sur l’écran d’accueil, puis ouvre Atelier depuis son icône.'
@@ -3060,6 +3061,9 @@ const REGF = {
     return `<h2>Notifications</h2><p class="muted sm" style="margin:-4px 0 12px">Nouvelles versions, problèmes de synchro, alertes de tes apps.</p>
     ${!cfg ? `<div class="card" style="margin:0 0 14px"><b>Préparer (une seule fois)</b><p class="sm muted" style="margin:4px 0 10px">Atelier crée une clé d’envoi. Tu colles sa partie secrète dans GitHub : c’est GitHub qui enverra les notifications, même quand tes appareils sont éteints.</p><button class="btn primary block" data-action="notifPreparer">${ic('key','s')} Préparer</button></div>`
       : `<div class="grp in" style="margin-bottom:14px"><div class="rg"><span class="rgt">Envoi par GitHub<small>${etatSrv}</small></span><button class="btn sm ghost" data-action="notifRelire">${ic('sync','s')}</button></div></div>`}
+    ${cfg ? `<h3 class="sec">Surveillance par GitHub</h3>
+    <div class="grp in"><div class="rg"><span class="rgt">Même app fermée<small>${ve ? (ve.erreur ? `<span class="ko">${esc(ve.erreur)}</span>` : `Vérifié ${esc(ago(new Date(ve.at).getTime()))} · toutes les 10 min`) : 'Pas encore active : voir ci-dessous.'}</small></span></div></div>
+    ${!ve || !ve.token ? `<div class="card" style="margin:10px 0 14px"><b>Dernière étape (une fois)</b><p class="sm muted" style="margin:4px 0 10px">GitHub vérifie tes apps toute seule : nouvelle version, site en panne, alerte de Boussole. Il lui faut ton token Atelier comme secret <b>SUIVI_TOKEN</b>. Copie-le ici, puis colle-le sur GitHub.</p><div class="btns" style="flex-wrap:wrap"><button class="btn" data-action="notifCopierToken">${ic('copy','s')} Copier mon token</button><button class="btn" data-action="notifCopierNom2">Copier « SUIVI_TOKEN »</button><a class="btn primary" href="https://github.com/${REPO_ATELIER}/settings/secrets/actions/new" target="_blank" rel="noopener">${ic('git','s')} Ouvrir GitHub</a></div></div>` : ''}` : ''}
     <h3 class="sec">Cet appareil</h3>
     <div class="grp in"><div class="rg"><span class="rgt">${esc(L.nomAppareil || PLATEFORME)}<small>${ici}</small></span><span class="${ea.on ? 'ok' : 'muted'}">${ea.txt}</span></div></div>
     <div class="btns">${ea.on ? `<button class="btn" data-action="notifTest">${ic('bell','s')} Tester</button><button class="btn ghost" data-action="notifOff">Couper</button>` : `<button class="btn primary block" data-action="notifOn" ${(!cfg && !PC) || (!PC && !pushPossible()) ? 'disabled' : ''}>${ic('bell','s')} Activer sur cet appareil</button>`}</div>
@@ -3751,6 +3755,8 @@ const ACTIONS = {
   },
   notifCopier(){ copy($('#nPriv').value); },
   notifCopierNom(){ copy('VAPID_PRIVATE'); },
+  notifCopierNom2(){ copy('SUIVI_TOKEN'); },
+  notifCopierToken(){ if(!L.ghToken) return toast('Aucun token Atelier sur cet appareil', true); copy(L.ghToken); },
   async notifOn(el){
     el.disabled = true; el.innerHTML = spin(' Activation…');
     try{ const m = await notifActiver(); toast(m === 'push' ? 'Notifications activées sur cet appareil' : 'Notifications Windows activées'); }
