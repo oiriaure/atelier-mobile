@@ -959,7 +959,7 @@ html.verre ::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb,va
 <script src="lib/qrcode.js"></script>
 <script>
 "use strict";
-const VERSION = '4.5.1';
+const VERSION = '4.6.0';
 /* ================================================================
    Utilitaires
 ================================================================ */
@@ -1112,9 +1112,11 @@ const APPS_DEFAUT = [
   {name:'Révisions', repo:'oiriaure/revisions', emoji:'📚', icone:'icones/revisions.png', couleur:'#a855f7', donnees:'', etat:''},
   {name:'Boussole', repo:'oiriaure/boussole', emoji:'🧭', icone:'icones/boussole.png', couleur:'#14b8a6', donnees:'oiriaure/boussole-donnees', etat:'telephone/etat.json'},
   {name:'Trousseau', repo:'oiriaure/trousseau', emoji:'🔑', icone:'icones/trousseau.png', couleur:'#3b5bfd', donnees:'', etat:''},
-  {name:'Atelier', repo:'oiriaure/atelier', emoji:'🛠️', icone:'icones/atelier.png', couleur:'#6366f1', donnees:'', etat:''}
+  {name:'Atelier', repo:'oiriaure/atelier', emoji:'🛠️', icone:'icones/atelier.png', couleur:'#6366f1', donnees:'', etat:''},
+  {name:'Calque', repo:'oiriaure/calque', emoji:'🎨', icone:'icones/calque.png', couleur:'#5db3c1', donnees:'', etat:''}
 ];
 const REPO_ATELIER = 'oiriaure/atelier';
+const REPO_CALQUE = 'oiriaure/calque';
 let L = Object.assign({ghToken:'', geminiKey:'', device:'', cloud:'oiriaure/atelier-donnees', nomAppareil:'', jetons:[]}, LS.get('atelier.local', {}));
 if(!L.device) L.device = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 let SH = LS.get('atelier.shared', {});
@@ -1141,11 +1143,13 @@ const get = (k, d) => SH[k] ? SH[k].v : d;
 function put(k, v){ SH[k] = {t:Date.now(), v}; saveSH(); Cloud.schedule(); }
 const REG = () => Object.assign({apps:APPS_DEFAUT, model:'auto', vitesse:'equilibre', prenom:''}, get('reglages', {}));
 const setReg = patch => put('reglages', Object.assign(REG(), patch));
-const ICONES = {'oiriaure/atelier':'icones/atelier.png', 'oiriaure/revisions':'icones/revisions.png', 'oiriaure/boussole':'icones/boussole.png', 'oiriaure/trousseau':'icones/trousseau.png'};
+const ICONES = {'oiriaure/atelier':'icones/atelier.png', 'oiriaure/revisions':'icones/revisions.png', 'oiriaure/boussole':'icones/boussole.png', 'oiriaure/trousseau':'icones/trousseau.png', 'oiriaure/calque':'icones/calque.png'};
 const COUL_V3 = {'oiriaure/revisions':['#f59e0b','#a855f7'], 'oiriaure/boussole':['#0ea5e9','#14b8a6'], 'oiriaure/trousseau':['#10b981','#3b5bfd']};
 const appsAll = () => (REG().apps || []).map(a => { const x = Object.assign({}, a); if(!x.icone && ICONES[x.repo]) x.icone = ICONES[x.repo]; const c = COUL_V3[x.repo]; if(c && (!x.couleur || x.couleur === c[0])) x.couleur = c[1]; return x; });
 const tracked = () => appsAll().filter(a => validRepo(a.repo));
 // Atelier fait partie des apps suivies (3.6) : ajouté une fois aux réglages partagés, après la première lecture du cloud
+// Calque (4.6.0) : ajouté une fois aux réglages partagés, comme Atelier (drapeau reglages.calqueAjoute)
+function ajouterCalque(){ const r = REG(); if(r.calqueAjoute) return; const apps = (r.apps || []).slice(); if(!apps.some(a => a.repo === REPO_CALQUE)) apps.push(APPS_DEFAUT.find(a => a.repo === REPO_CALQUE)); setReg({apps, calqueAjoute:true}); setTimeout(() => syncAll(true), 500); }
 function ajouterAtelier(){ const r = REG(); if(r.atelierAjoute) return; const apps = (r.apps || []).slice(); if(!apps.some(a => a.repo === REPO_ATELIER)) apps.push(APPS_DEFAUT.find(a => a.repo === REPO_ATELIER)); setReg({apps, atelierAjoute:true}); setTimeout(() => { syncAll(true); if(PC) rangerCoffres(); }, 500); }
 const appBy = repo => appsAll().find(a => a.repo === repo) || {name:repo, emoji:'📦', repo, couleur:'#6366f1'};
 const aiOf = repo => (get('ai', {})[repo] || {});
@@ -1528,6 +1532,7 @@ const Cloud = {
         const changed = await this.pull();
         this.st.ok = true; this.st.err = null; this.st.last = Date.now();
         if(this.joined && !REG().atelierAjoute) ajouterAtelier();
+        if(this.joined && !REG().calqueAjoute) ajouterCalque();
         if(changed){ if(view === 'idees' && enSaisie()) IDV.sale = true; else render(); if(IDSHEET && !IDSHEET.edit && !$('#modal').hidden && /^(idee|prompt)$/.test(IDSHEET.type) && !enSaisie()) rouvrirSheet(); if(!force) toast('Mis à jour depuis un autre appareil'); }
       }catch(e){ this.st.ok = false; this.st.err = !navigator.onLine ? 'hors ligne' : e.message; }
       finally{ this.st.busy = false; renderChrome(); }
@@ -2528,7 +2533,8 @@ async function chargerTextes(slug){
 const SUIVI_DEFAUT = {
   'oiriaure/boussole':[{type:'donnees', repo:'oiriaure/boussole-donnees', nom:'Envoi des données au téléphone', seuil:15}, {type:'site', url:'https://oiriaure.github.io/boussole-mobile/', nom:'Site du téléphone'}],
   'oiriaure/revisions':[{type:'donnees', repo:'oiriaure/revisions-sync', nom:'Synchro entre appareils', seuil:1440}, {type:'site', url:'https://oiriaure.github.io/revisions-mobile/', nom:'Site du téléphone'}],
-  'oiriaure/trousseau':[{type:'donnees', repo:'oiriaure/trousseau-donnees', nom:'Synchro chiffrée entre appareils', seuil:10080}, {type:'site', url:'https://oiriaure.github.io/trousseau-mobile/', nom:'Site du téléphone'}]
+  'oiriaure/trousseau':[{type:'donnees', repo:'oiriaure/trousseau-donnees', nom:'Synchro chiffrée entre appareils', seuil:10080}, {type:'site', url:'https://oiriaure.github.io/trousseau-mobile/', nom:'Site du téléphone'}],
+  'oiriaure/calque':[{type:'site', url:'https://oiriaure.github.io/calque-mobile/', nom:'Site du téléphone et de Windows'}]
 };
 const suiviDe = a => a.suivi || SUIVI_DEFAUT[a.repo] || [];
 const ST = {ok:{ic:'check', cls:'ok', l:'OK'}, att:{ic:'alert', cls:'att', l:'À surveiller'}, pb:{ic:'x', cls:'pb', l:'Problème'}, info:{ic:'pulse', cls:'inf', l:'Info'}};
