@@ -959,7 +959,7 @@ html.verre ::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb,va
 <script src="lib/qrcode.js"></script>
 <script>
 "use strict";
-const VERSION = '4.7.0';
+const VERSION = '4.8.0';
 /* ================================================================
    Utilitaires
 ================================================================ */
@@ -1237,6 +1237,14 @@ async function nEcrire(p, obj, msg){
   }
 }
 async function nSuppr(p, msg){ const cur = await nLire(p).catch(() => null); if(cur?.sha) await gh(`/repos/${NREPO()}/contents/${encPath(p)}`, {method:'DELETE', body:{message:msg, sha:cur.sha, branch:NB}}); }
+// ntfy (4.8) : l'app gratuite « ntfy » (comme pour Boussole) reçoit les notifications, même app fermée partout.
+// Le nom secret est partagé (réglages) et écrit dans notifs/ntfy.json : GitHub (veille.yml / envoyer.js) publie sur ntfy.sh.
+const ntfyTopic = () => { const t = REG().ntfy?.topic; return /^atelier-[a-z0-9]{16,40}$/.test(t || '') ? t : ''; };
+async function ntfyPublier(titre, corps, vue, prio){
+  const r = await fetch('https://ntfy.sh/', {method:'POST', headers:{'Content-Type':'application/json'}, signal:AbortSignal.timeout(15000),
+    body:JSON.stringify({topic:ntfyTopic(), title:titre, message:corps, priority:prio || 3, click:'https://oiriaure.github.io/atelier-mobile/?vue=' + (vue || 'today')})});
+  if(!r.ok) throw new Error('ntfy ' + r.status);
+}
 async function notifConfig(force=false){
   if(!force && C.notifCfg && Date.now() - (C.notifCfgAt || 0) < 6 * 36e5) return C.notifCfg;
   const r = await nLire('config.json').catch(() => undefined);
@@ -1265,7 +1273,7 @@ function signaler(ev){
 async function envoyerEvenements(){
   if(!L.ghToken || !navigator.onLine || !(C.notifFile || []).length) return;
   try{
-    if(!(await notifConfig())) return;   // notifications pas préparées : rien à envoyer (évite de lancer GitHub pour rien)
+    if(!ntfyTopic() && !(await notifConfig())) return;   // notifications pas préparées : rien à envoyer (évite de lancer GitHub pour rien)
     const h = empreinteCourte(JSON.stringify(C.notifFile.map(x => x.id)));
     if(C.notifFileH === h) return;
     await nEcrire(`evenements/${L.device}.json`, {device:L.device, nom:L.nomAppareil || PLATEFORME, evenements:C.notifFile.map(({id, t, titre, corps, cat, vue, pour}) => ({id, t, titre, corps, cat, vue, pour}))}, 'Nouvelles de ' + (L.nomAppareil || PLATEFORME));
@@ -1343,6 +1351,7 @@ async function notifControle(){
   }catch{}
 }
 function notifEtatAppareil(){
+  if(ntfyTopic() && !PC) return {on:true, txt:'ntfy'};
   if(L.notifPush) return {on:true, txt:'Activées'};
   if(L.notifLocal) return {on:true, txt:'Activées (Windows)'};
   return {on:false, txt:'Coupées'};
@@ -3052,21 +3061,26 @@ const REGF = {
   regPremium: () => { const d = premiumMois(); return `<h2>Chef premium (Claude)</h2><p class="muted sm" style="margin:-4px 0 10px">Le chef n’appelle Claude que pour un gros projet ou un prompt complexe, et le dit. Tout le reste reste sur Gemini, gratuit.</p>${champ('Clé Claude', `<input type="password" data-local="claudeKey" value="${esc(L.claudeKey || '')}" placeholder="Clé de la console Anthropic" autocomplete="off">`, 'Partagée chiffrée avec tes appareils. Jamais envoyée à Gemini.')}${champ('Budget du mois (€)', `<input data-reg="budgetPremium" inputmode="decimal" value="${esc(String(budgetPremium()))}">`, `Dépensé ce mois-ci : ${eur2(d.eur)} (${plural(d.n || 0, 'appel')}). Au-delà, le chef repasse sur Gemini.`)}<div class="btns"><button class="btn block" data-action="testClaude">${ic('bolt','s')} Tester</button></div>${(d.hist || []).length ? `<h3 class="sec">Derniers appels</h3><div class="grp in">${d.hist.slice(0, 8).map(h => `<div class="rg"><span class="rgt">${esc(h.quoi)}<small>${esc(ago(h.t))}</small></span><span class="muted">${eur2(h.eur)}</span></div>`).join('')}</div>` : ''}`; },
   regLecons: () => { const l = lecons(); return `<h2>Ce que le chef a appris</h2><p class="muted sm" style="margin:-4px 0 10px">Règles tirées de tes retours après un prompt terminé. Le chef les relit à chaque travail. Retire celles qui ne te conviennent pas.</p>${l.length ? `<div class="grp in">${l.map(x => `<div class="rg"><span class="rgt">${esc(x.texte)}<small>${esc(ago(x.t))}</small></span><button class="ibtn" data-action="lecDel" data-id="${esc(x.id)}" aria-label="Oublier">${ic('trash','s')}</button></div>`).join('')}</div>` : '<p class="muted">Rien pour l’instant. Quand tu marques un prompt « fait », dis en une phrase ce qui a marché ou non.</p>'}`; },
   regNotifs: () => {
-    const cfg = C.notifCfg, et = C.notifEtat, ve = C.notifVeille, ea = notifEtatAppareil(), prefs = notifPrefs(), subs = C.notifSubs || [];
+    const nt = ntfyTopic(), cfg = C.notifCfg, et = C.notifEtat, ve = C.notifVeille, ea = notifEtatAppareil(), prefs = notifPrefs(), subs = C.notifSubs || [];
     const ici = PC ? 'Sur ce PC, Atelier affiche des notifications Windows tant qu’il est ouvert (même réduit).'
       : !pushPossible() ? 'Ce navigateur ne sait pas recevoir de notifications.'
       : IOS && !STANDALONE() ? 'Sur iPhone, les notifications ne marchent que dans Atelier installé : Partager › Sur l’écran d’accueil, puis ouvre Atelier depuis son icône.'
       : 'Tu les reçois même app fermée.';
     const etatSrv = !cfg ? '' : !et ? 'Aucun envoi pour l’instant.' : et.erreur ? `<span class="ko">${esc(et.erreur)}</span>` : `Dernier envoi ${esc(ago(new Date(et.at).getTime()))} · ${plural(et.appareils || 0, 'appareil')}`;
     return `<h2>Notifications</h2><p class="muted sm" style="margin:-4px 0 12px">Nouvelles versions, problèmes de synchro, alertes de tes apps.</p>
-    ${!cfg ? `<div class="card" style="margin:0 0 14px"><b>Préparer (une seule fois)</b><p class="sm muted" style="margin:4px 0 10px">Atelier crée une clé d’envoi. Tu colles sa partie secrète dans GitHub : c’est GitHub qui enverra les notifications, même quand tes appareils sont éteints.</p><button class="btn primary block" data-action="notifPreparer">${ic('key','s')} Préparer</button></div>`
+    <h3 class="sec">Sur le téléphone (ntfy)</h3>
+    ${nt ? `<div class="grp in"><div class="rg"><span class="rgt">ntfy activé<small>Tu reçois tout, même app fermée. Nom secret : <b style="word-break:break-all">${esc(nt)}</b></small></span></div></div>
+    <p class="sm muted" style="margin:8px 2px 0">Installe l’app gratuite <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">ntfy</a> (Android : Play Store ou F-Droid), touche <b>+</b>, colle ce nom, puis « Subscribe ».</p>
+    <div class="btns" style="flex-wrap:wrap"><button class="btn" data-action="ntfyCopier">${ic('copy','s')} Copier le nom</button><button class="btn" data-action="ntfyTester">${ic('bell','s')} Tester</button><button class="btn ghost" data-action="ntfyOff">Couper</button></div>`
+    : `<div class="card" style="margin:0 0 14px"><b>Recevoir les notifications, app fermée</b><p class="sm muted" style="margin:4px 0 10px">Comme pour Boussole : l’app gratuite ntfy affiche les notifications envoyées par GitHub. Aucun secret à créer pour l’envoi.</p><button class="btn primary block" data-action="ntfyActiver">${ic('bell','s')} Activer ntfy</button></div>`}
+    ${nt ? '' : !cfg ? `<div class="card" style="margin:0 0 14px"><b>Préparer (une seule fois)</b><p class="sm muted" style="margin:4px 0 10px">Atelier crée une clé d’envoi. Tu colles sa partie secrète dans GitHub : c’est GitHub qui enverra les notifications, même quand tes appareils sont éteints.</p><button class="btn primary block" data-action="notifPreparer">${ic('key','s')} Préparer</button></div>`
       : `<div class="grp in" style="margin-bottom:14px"><div class="rg"><span class="rgt">Envoi par GitHub<small>${etatSrv}</small></span><button class="btn sm ghost" data-action="notifRelire">${ic('sync','s')}</button></div></div>`}
-    ${cfg ? `<h3 class="sec">Surveillance par GitHub</h3>
+    ${cfg || nt ? `<h3 class="sec">Surveillance par GitHub</h3>
     <div class="grp in"><div class="rg"><span class="rgt">Même app fermée<small>${ve ? (ve.erreur ? `<span class="ko">${esc(ve.erreur)}</span>` : `Vérifié ${esc(ago(new Date(ve.at).getTime()))} · toutes les 10 min`) : 'Pas encore active : voir ci-dessous.'}</small></span></div></div>
     ${!ve || !ve.token ? `<div class="card" style="margin:10px 0 14px"><b>Dernière étape (une fois)</b><p class="sm muted" style="margin:4px 0 10px">GitHub vérifie tes apps toute seule : nouvelle version, site en panne, alerte de Boussole. Il lui faut ton token Atelier comme secret <b>SUIVI_TOKEN</b>. Copie-le ici, puis colle-le sur GitHub.</p><div class="btns" style="flex-wrap:wrap"><button class="btn" data-action="notifCopierToken">${ic('copy','s')} Copier mon token</button><button class="btn" data-action="notifCopierNom2">Copier « SUIVI_TOKEN »</button><a class="btn primary" href="https://github.com/${REPO_ATELIER}/settings/secrets/actions/new" target="_blank" rel="noopener">${ic('git','s')} Ouvrir GitHub</a></div></div>` : ''}` : ''}
-    <h3 class="sec">Cet appareil</h3>
+    ${nt && !PC ? '' : `<h3 class="sec">Cet appareil</h3>
     <div class="grp in"><div class="rg"><span class="rgt">${esc(L.nomAppareil || PLATEFORME)}<small>${ici}</small></span><span class="${ea.on ? 'ok' : 'muted'}">${ea.txt}</span></div></div>
-    <div class="btns">${ea.on ? `<button class="btn" data-action="notifTest">${ic('bell','s')} Tester</button><button class="btn ghost" data-action="notifOff">Couper</button>` : `<button class="btn primary block" data-action="notifOn" ${(!cfg && !PC) || (!PC && !pushPossible()) ? 'disabled' : ''}>${ic('bell','s')} Activer sur cet appareil</button>`}</div>
+    <div class="btns">${ea.on ? `<button class="btn" data-action="notifTest">${ic('bell','s')} Tester</button><button class="btn ghost" data-action="notifOff">Couper</button>` : `<button class="btn primary block" data-action="notifOn" ${(!cfg && !PC) || (!PC && !pushPossible()) ? 'disabled' : ''}>${ic('bell','s')} Activer sur cet appareil</button>`}</div>`}
     <h3 class="sec">Me prévenir pour</h3>
     <div class="grp in">${Object.entries(NOTIF_CATS).map(([k, t]) => `<label class="rg chk" style="cursor:pointer"><span class="rgt">${t}</span><input type="checkbox" data-ncat="${k}" ${prefs[k] ? 'checked' : ''}></label>`).join('')}</div>
     <p class="gp">Réglage commun à tous tes appareils.</p>
@@ -3755,6 +3769,22 @@ const ACTIONS = {
   },
   notifCopier(){ copy($('#nPriv').value); },
   notifCopierNom(){ copy('VAPID_PRIVATE'); },
+  async ntfyActiver(){
+    const t = 'atelier-' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+    await nEcrire('ntfy.json', {topic:t, cree:new Date().toISOString()}, 'Notifications : ntfy activé');
+    const reg = Object.assign({}, REG(), {ntfy:{topic:t}}); put('reglages', reg);
+    toast('ntfy activé : abonne-toi au nom dans l’app ntfy'); regModal(REGF.regNotifs); notifRafraichir();
+  },
+  ntfyCopier(){ copy(ntfyTopic()); toast('Nom copié : colle-le dans ntfy'); },
+  async ntfyTester(){
+    try{ await ntfyPublier('Atelier : test', 'Les notifications ntfy fonctionnent.', 'settings'); toast('Test envoyé : regarde ton téléphone'); }
+    catch(e){ toast('Test impossible : ' + e.message, true); }
+  },
+  async ntfyOff(){
+    const reg = Object.assign({}, REG()); delete reg.ntfy; put('reglages', reg);
+    await nSuppr('ntfy.json', 'Notifications : ntfy coupé').catch(() => {});
+    toast('ntfy coupé'); regModal(REGF.regNotifs);
+  },
   notifCopierNom2(){ copy('SUIVI_TOKEN'); },
   notifCopierToken(){ if(!L.ghToken) return toast('Aucun token Atelier sur cet appareil', true); copy(L.ghToken); },
   async notifOn(el){
